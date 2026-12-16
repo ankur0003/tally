@@ -23,7 +23,7 @@ data class TradeSettings(
     val targetMultiple: Double = 1.5,
     /** Largest premium drop (%) tolerated before the stop-loss exits, whatever the index stop says. */
     val maxStopPct: Double = 35.0,
-    /** Trailing stop starts once the premium is up this much (%): stop moves to break-even, then trails. 0 = off. */
+    /** Trailing stop starts at +1R or once the premium is up this much (%), whichever first: break-even, then trails. 0 = off. */
     val trailStartPct: Double = 25.0,
     /** Once trailing, the stop sits this % below the highest premium seen. */
     val trailPct: Double = 10.0,

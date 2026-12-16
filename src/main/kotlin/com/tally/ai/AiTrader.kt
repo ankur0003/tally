@@ -293,7 +293,7 @@ class AiTrader(
     }
 
     /**
-     * Ratchets the stop up once the trade is [TradeSettings.trailStartPct] in profit: first to break-even, then
+     * Ratchets the stop up once the trade is +1R or [TradeSettings.trailStartPct] in profit: first to break-even, then
      * [TradeSettings.trailPct] below the peak premium. Replaces the broker SL order; returns the updated trade
      * when anything changed, null otherwise. The stop never moves down.
      */
@@ -301,7 +301,7 @@ class AiTrader(
         val s = settings.current
         val peak = maxOf(t.peakPrice, ltp, t.entryPrice)
         val withPeak = if (peak > t.peakPrice) t.copy(peakPrice = peak) else null
-        if (s.trailStartPct <= 0 || peak < t.entryPrice * (1 + s.trailStartPct / 100)) return withPeak
+        if (!trailArmed(t.entryPrice, t.initialStop, peak, s.trailStartPct)) return withPeak
         val wanted = OptionPlanner.tickDown(maxOf(t.entryPrice, peak * (1 - s.trailPct / 100)))
         // Only move in steps of at least 1% of entry, to avoid churning orders on every tick; never at/above the market.
         if (wanted < t.stopPrice + t.entryPrice * 0.01 || wanted >= ltp) return withPeak
@@ -543,6 +543,17 @@ class AiTrader(
     }
 
     companion object {
+        /**
+         * Stop moves to break-even once the premium is up 1R (entry - initial stop) or [trailStartPct]%,
+         * whichever comes first. Stops sit ~6-7% away, so a 25% start alone never armed before the target.
+         * trailStartPct 0 turns trailing off entirely.
+         */
+        fun trailArmed(entry: Double, initialStop: Double, peak: Double, trailStartPct: Double): Boolean {
+            if (trailStartPct <= 0) return false
+            val oneR = if (initialStop in 0.0..entry && initialStop > 0) entry - initialStop else Double.MAX_VALUE
+            return peak >= minOf(entry + oneR, entry * (1 + trailStartPct / 100))
+        }
+
         private val LAST_ENTRY: LocalTime = LocalTime.of(14, 45)
         private val LIVE_LAST_ENTRY: LocalTime = LocalTime.of(14, 0)
         /** Live only: entries per underlying and direction per day. */

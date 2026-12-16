@@ -125,9 +125,9 @@
         <label>Target multiple (x)<input id="set-targetMultiple" type="number" min="1.1" max="5" step="0.1" required></label>
         <label>Max stop, % of premium<input id="set-maxStopPct" type="number" min="5" max="80" step="5" required></label>
         <label>High-risk max loss per trade (₹)<input id="set-highRiskMaxLoss" type="number" min="1" step="50" required></label>
-        <label>Trailing stop starts at profit % (0 = off)<input id="set-trailStartPct" type="number" min="0" max="200" step="5" required></label>
+        <label>Trailing stop starts at +1R or profit %, whichever first (0 = off)<input id="set-trailStartPct" type="number" min="0" max="200" step="5" required></label>
         <label>Trail distance below peak (%)<input id="set-trailPct" type="number" min="2" max="50" step="1" required></label>
-        <p class="muted small">Trades buy ATM options only (call for LONG, put for SHORT). Lots are sized so the stop-loss never costs more than your max loss. Once a trade is up by the trailing start %, the stop moves to break-even and then follows the highest price.</p>
+        <p class="muted small">Trades buy ATM options only (call for LONG, put for SHORT). Lots are sized so the stop-loss never costs more than your max loss. Once a trade is up 1R (as much as it risks) or the trailing start %, the stop moves to break-even and then follows the highest price.</p>
         <button class="btn primary" type="submit">Save</button>
       </form>
     </div>
