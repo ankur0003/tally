@@ -160,6 +160,9 @@ class TradeJournal(
 
     suspend fun day(day: String): List<JournalEntry> = mutex.withLock { entries.filter { it.day == day } }
 
+    /** Entries from [fromDay] (yyyy-MM-dd) onwards, oldest first. */
+    suspend fun since(fromDay: String): List<JournalEntry> = mutex.withLock { entries.filter { it.day >= fromDay } }
+
     /** Called by [AiTrader] right after an entry fills. Captures the market picture in the background. */
     fun onOpened(t: AiTrade, idea: TradeIdea) {
         scope.launch {

@@ -58,6 +58,24 @@
 
     <div class="card">
       <div class="card-head">
+        <h2>Zerodha screener</h2>
+        <span id="scr-mode" class="tag"></span>
+        <span id="scr-feed" class="muted small"></span>
+        <div class="spacer"></div>
+        <select id="scr-days" aria-label="Backtest period"><option value="20">20 days</option><option value="30" selected>30 days</option><option value="60">60 days</option></select>
+        <button id="scr-backtest" class="btn" title="Replay the screener's setups on Zerodha history (free, ~30 s)">Backtest</button>
+      </div>
+      <p class="muted small">Live Zerodha ticks over WebSocket (no AI cost): stocks are ranked by strength vs NIFTY, volume vs normal and futures OI build-up, and the strongest get a chart check at every 5-minute close. In SHADOW mode its ideas are only recorded and scored; in LIVE mode they go to the AI trader and the AI scans stop.</p>
+      <p id="scr-global" class="small"></p>
+      <div id="scr-movers"></div>
+      <h3 class="sub-head">Screener ideas</h3>
+      <p id="scr-record" class="muted small"></p>
+      <div id="scr-ideas"></div>
+      <div id="scr-bt"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
         <h2>Learning</h2>
         <span id="journal-sum" class="muted small"></span>
       </div>
@@ -124,6 +142,27 @@
     </div>
   </aside>
 </main>
+
+<button id="chat-toggle" class="chat-toggle" aria-expanded="false" aria-controls="chat-panel" title="Chat with tally">💬 Ask tally</button>
+<section id="chat-panel" class="chat-panel" hidden aria-label="Chat with tally">
+  <div class="chat-head">
+    <strong>Ask tally</strong>
+    <span class="muted small">reads its own trades, journal and playbook · can't place orders</span>
+    <div class="spacer"></div>
+    <button id="chat-clear" class="btn ghost" type="button" title="Forget this conversation">Clear</button>
+    <button id="chat-close" class="btn ghost" type="button" aria-label="Close chat">✕</button>
+  </div>
+  <div id="chat-log" class="chat-log" aria-live="polite"></div>
+  <div class="chat-suggest" id="chat-suggest">
+    <button type="button" class="chip">What went wrong this week?</button>
+    <button type="button" class="chip">Why did you take today's trades?</button>
+    <button type="button" class="chip">How much loss room is left today?</button>
+  </div>
+  <form id="chat-form" class="chat-form">
+    <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask about trades, P&L, the market…" required></textarea>
+    <button class="btn primary" type="submit" id="chat-send">Send</button>
+  </form>
+</section>
 
 <div id="tooltip" class="tooltip" hidden></div>
 

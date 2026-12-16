@@ -75,6 +75,12 @@ data class DayReviewRequest(val day: String? = null, val notes: String = "")
 data class TradeRef(val ideaId: String? = null)
 
 @Serializable
+data class ChatRequest(val message: String)
+
+@Serializable
+data class ScreenerBacktestRequest(val days: Long = 30)
+
+@Serializable
 data class TestIdeaRequest(val index: String = "NIFTY", val action: String = "LONG")
 
 @Serializable
@@ -334,8 +340,8 @@ fun Application.configureRouting(s: Services) {
                 check(s.config.mode == TradingMode.PAPER) { "Test ideas are only available in PAPER mode" }
                 val req = call.receive<TestIdeaRequest>()
                 val index = req.index.uppercase()
-                val stock = index !in AI_INDICES && index in s.config.ai.stocks
-                val key = AI_INDICES[index] ?: if (stock) "NSE:$index" else throw IllegalArgumentException("Use ${AI_INDICES.keys} or a watchlist stock: ${s.config.ai.stocks}")
+                val stock = index !in AI_INDICES && index in s.config.ai.allStocks
+                val key = AI_INDICES[index] ?: if (stock) "NSE:$index" else throw IllegalArgumentException("Use ${AI_INDICES.keys} or a watchlist stock: ${s.config.ai.allStocks}")
                 val action = req.action.uppercase().also { require(it == "LONG" || it == "SHORT") { "action must be LONG or SHORT" } }
                 val spot = s.market.ltp(key)
                 val dir = if (action == "LONG") 1 else -1
@@ -381,6 +387,14 @@ fun Application.configureRouting(s: Services) {
                 val req = runCatching { call.receive<DayReviewRequest>() }.getOrDefault(DayReviewRequest())
                 call.respond(s.journal.reviewDay(req.day ?: java.time.LocalDate.now(com.tally.util.IST).toString(), req.notes))
             }
+            get("/screener") { call.respond(s.screener.status()) }
+            post("/screener/backtest") {
+                val req = runCatching { call.receive<ScreenerBacktestRequest>() }.getOrDefault(ScreenerBacktestRequest())
+                call.respond(s.screener.backtest(req.days))
+            }
+            get("/ai/chat") { call.respond(s.chat.messages()) }
+            post("/ai/chat") { call.respond(s.chat.ask(call.receive<ChatRequest>().message)) }
+            delete("/ai/chat") { s.chat.clear(); call.respond(HttpStatusCode.NoContent) }
             get("/ai/settings") { call.respond(s.tradeSettings.current) }
             put("/ai/settings") { call.respond(s.tradeSettings.update(call.receive<TradeSettings>())) }
         }
@@ -516,7 +530,7 @@ private suspend fun dashboard(s: Services): JsonObject {
             put("run", s.intel.latestRun?.let { TallyJson.encodeToJsonElement(IdeaRun.serializer(), it) } ?: JsonNull)
             put("stockRun", s.intel.latestStockRun?.let { TallyJson.encodeToJsonElement(IdeaRun.serializer(), it) } ?: JsonNull)
             put("highRiskIds", TallyJson.encodeToJsonElement(ListSerializer(String.serializer()), liveIdeas(s, ideas, highRisk = true).map { it.id }))
-            put("stockWatchlist", TallyJson.encodeToJsonElement(ListSerializer(String.serializer()), s.config.ai.stocks))
+            put("stockWatchlist", TallyJson.encodeToJsonElement(ListSerializer(String.serializer()), s.config.ai.allStocks))
             put("ideas", TallyJson.encodeToJsonElement(ListSerializer(TradeIdea.serializer()), ideas))
             put("stats", TallyJson.encodeToJsonElement(ListSerializer(BucketStats.serializer()), s.ideas.stats()))
             put("trader", TallyJson.encodeToJsonElement(AiTraderStatus.serializer(), trader))

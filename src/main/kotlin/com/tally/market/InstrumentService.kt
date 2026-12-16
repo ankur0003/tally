@@ -57,6 +57,18 @@ class InstrumentService(private val kite: KiteClient, dataDir: Path) {
         }
     }
 
+    /**
+     * Every stock with live NFO options: NSE's F&O list, which it picks by market cap and liquidity (~top 200).
+     * Index underlyings are dropped by requiring an NSE EQ listing of the same name.
+     */
+    suspend fun fnoStocks(): List<String> {
+        val today = LocalDate.now(IST)
+        val eq = instruments("NSE").filter { it.instrumentType == "EQ" }.mapTo(HashSet()) { it.tradingsymbol }
+        return instruments("NFO").asSequence()
+            .filter { it.segment == "NFO-OPT" && it.expiry != null && !it.expiry.isBefore(today) && it.name in eq }
+            .map { it.name }.distinct().sorted().toList()
+    }
+
     suspend fun expiries(underlying: String): List<LocalDate> =
         options(underlying).mapNotNull { it.expiry }.distinct().sorted()
 

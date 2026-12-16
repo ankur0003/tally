@@ -56,6 +56,9 @@ class KiteClient(
 
     val isLoggedIn get() = sessions.current() != null
 
+    /** Kite Connect WebSocket (streaming ticks) URL for the current session, or null when not logged in. */
+    fun tickerUrl(): String? = sessions.current()?.let { "wss://ws.kite.trade?api_key=${cfg.apiKey}&access_token=${it.accessToken}" }
+
     /** [state] comes back on the redirect via Kite's redirect_params, guarding against login CSRF. */
     fun loginUrl(state: String) = "${cfg.loginUrl}?v=3&api_key=${cfg.apiKey}&redirect_params=" +
         java.net.URLEncoder.encode("state=$state", Charsets.UTF_8)
@@ -142,11 +145,13 @@ class KiteClient(
         interval: String,
         from: LocalDateTime,
         to: LocalDateTime,
+        /** Also return open interest per candle (futures and options). */
+        oi: Boolean = false,
     ): List<Candle> = historyThrottle.run {
         val data = call(
             HistoricalData.serializer(), HttpMethod.Get,
             "/instruments/historical/$instrumentToken/$interval",
-            query = listOf("from" to from.format(historicalTimeFormat), "to" to to.format(historicalTimeFormat)),
+            query = listOfNotNull("from" to from.format(historicalTimeFormat), "to" to to.format(historicalTimeFormat), ("oi" to "1").takeIf { oi }),
         )
         data.candles.map { row ->
             Candle(

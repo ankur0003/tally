@@ -312,7 +312,7 @@ class AiTraderDesk(
                 put("max_tokens", 4000)
                 put("system", MANAGER)
                 putJsonObject("output_config") {
-                    put("effort", "medium")
+                    put("effort", "high")
                     putJsonObject("format") { put("type", "json_schema"); put("schema", MANAGER_SCHEMA) }
                 }
                 put("fallbacks", "default")

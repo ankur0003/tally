@@ -26,6 +26,7 @@ class ClaudeAdvisor(private val api: ClaudeApi) {
     )
 
     suspend fun analyzeSymbol(symbol: String, marketJson: String, question: String?): AdvisorReply = ask(
+        model = api.analysisModel,
         effort = "medium",
         prompt = buildString {
             appendLine("Analyse $symbol from this market data (Kite quote plus recent daily candles and indicators):")
@@ -34,8 +35,8 @@ class ClaudeAdvisor(private val api: ClaudeApi) {
         },
     )
 
-    private suspend fun ask(prompt: String, effort: String): AdvisorReply {
-        val r = api.create(ClaudeApi.baseBody(api.model, SYSTEM_PROMPT, 16000, effort), prompt)
+    private suspend fun ask(prompt: String, effort: String, model: String = api.model): AdvisorReply {
+        val r = api.create(ClaudeApi.baseBody(model, SYSTEM_PROMPT, 16000, effort), prompt)
         val text = if (r.stopReason == "refusal") "Claude declined to answer this request." else r.text
         return AdvisorReply(r.model, text, r.stopReason, r.inputTokens, r.outputTokens)
     }

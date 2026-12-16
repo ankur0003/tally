@@ -49,6 +49,7 @@ class ClaudeApi(private val cfg: AnthropicConfig, private val http: HttpClient, 
 
     val configured get() = cfg.configured
     val model get() = cfg.model
+    val analysisModel get() = cfg.analysisModel
 
     fun spendToday(): AiSpend {
         val today = LocalDate.now(IST).toString()
@@ -63,6 +64,25 @@ class ClaudeApi(private val cfg: AnthropicConfig, private val http: HttpClient, 
      * prompt and that prefix are cached for an hour, so repeat calls within the hour pay ~5% for those tokens.
      */
     suspend fun create(body: JsonObject, userContent: String, maxContinuations: Int = 4, cachedPrefix: String? = null): ClaudeResult {
+        val user = buildJsonObject {
+            put("role", "user")
+            if (cachedPrefix == null) put("content", userContent)
+            else putJsonArray("content") {
+                addJsonObject { put("type", "text"); put("text", cachedPrefix); put("cache_control", CACHE_1H) }
+                addJsonObject { put("type", "text"); put("text", userContent) }
+            }
+        }
+        return send(if (cachedPrefix == null) body else withCachedSystem(body), listOf(user), maxContinuations)
+    }
+
+    /**
+     * Multi-turn variant for chat: [messages] is the whole conversation (alternating user/assistant, ending with
+     * a user turn). The system prompt is cached for an hour.
+     */
+    suspend fun converse(body: JsonObject, messages: List<JsonObject>, maxContinuations: Int = 4): ClaudeResult =
+        send(withCachedSystem(body), messages, maxContinuations)
+
+    private suspend fun send(sendBody: JsonObject, history: List<JsonObject>, maxContinuations: Int): ClaudeResult {
         check(cfg.configured) { "ANTHROPIC_API_KEY is not set" }
         val content = mutableListOf<JsonObject>()
         var inTok = 0L
@@ -72,19 +92,11 @@ class ClaudeApi(private val cfg: AnthropicConfig, private val http: HttpClient, 
         var searches = 0
         var cost = 0.0
         var stop: String? = null
-        var model = cfg.model
-        val sendBody = if (cachedPrefix == null) body else withCachedSystem(body)
+        var model = sendBody["model"]?.jsonPrimitive?.contentOrNull ?: cfg.model
 
         for (round in 0..maxContinuations) {
             val messages = buildJsonArray {
-                addJsonObject {
-                    put("role", "user")
-                    if (cachedPrefix == null) put("content", userContent)
-                    else putJsonArray("content") {
-                        addJsonObject { put("type", "text"); put("text", cachedPrefix); put("cache_control", CACHE_1H) }
-                        addJsonObject { put("type", "text"); put("text", userContent) }
-                    }
-                }
+                history.forEach { add(it) }
                 if (content.isNotEmpty()) addJsonObject { put("role", "assistant"); put("content", JsonArray(content)) }
             }
             val request = JsonObject(sendBody + ("messages" to messages))
@@ -101,7 +113,8 @@ class ClaudeApi(private val cfg: AnthropicConfig, private val http: HttpClient, 
                 inTok += plain + write + read; outTok += o; searches += w; cacheRead += read; cacheWrite += write
                 // Count spend per HTTP round so a failure in a later round can't hide money already spent.
                 // 1-hour cache writes bill at 2x input, cache reads at 0.05x.
-                val roundCost = (plain + write * 2.0 + read * 0.05) * INPUT_USD_PER_TOKEN + o * OUTPUT_USD_PER_TOKEN + w * WEB_SEARCH_USD
+                val price = if ("sonnet" in model) 0.5 else 1.0 // Sonnet 5.5 is half Opus 5.5 on every token class
+                val roundCost = ((plain + write * 2.0 + read * 0.05) * INPUT_USD_PER_TOKEN + o * OUTPUT_USD_PER_TOKEN) * price + w * WEB_SEARCH_USD
                 cost += roundCost
                 spendToday()
                 val updated = spend.updateAndGet { it.copy(usd = it.usd + roundCost, calls = it.calls + if (round == 0) 1 else 0, webSearches = it.webSearches + w) }

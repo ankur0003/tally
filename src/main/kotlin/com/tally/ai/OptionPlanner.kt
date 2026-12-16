@@ -92,7 +92,11 @@ class OptionPlanner(
         val sizing = size(premium, levels.stop, opt.lotSize, capitalOverride ?: s.capital, min(maxLossOverride ?: s.maxLossPerTrade, lossBudgetLeft), maxOrderValue)
             .let { z ->
                 // Illiquid strikes: a market order would give away the edge in the spread alone.
+                val oiLots = q?.oi?.takeIf { it > 0 }?.let { it / opt.lotSize } // 0 = not reported
                 when {
+                    // Zerodha rejects MIS MARKET buys on stock option contracts with open interest under 500 lots.
+                    idea.kind == "STOCK" && oiLots != null && oiLots < MIN_OI_LOTS ->
+                        z.copy(lots = 0, reason = "Open interest %.0f lots in %s is under %d; Zerodha blocks MIS market orders".format(oiLots, opt.tradingsymbol, MIN_OI_LOTS))
                     spread == null -> z.copy(lots = 0, reason = "No bid/ask in ${opt.tradingsymbol}; too illiquid to trade")
                     spread > MAX_SPREAD_PCT -> z.copy(lots = 0, reason = "Bid/ask spread %.1f%% is too wide (max %.0f%%)".format(spread, MAX_SPREAD_PCT))
                     else -> z
@@ -133,6 +137,8 @@ class OptionPlanner(
         const val CHARGES_PER_TRADE = 60.0
         private const val MIN_SCORED = 10
         const val MAX_SPREAD_PCT = 3.0
+        /** Zerodha's OI-based restriction on MIS MARKET orders for stock options. */
+        const val MIN_OI_LOTS = 500
 
         fun levels(premium: Double, indexRisk: Double, indexReward: Double, maxStopPct: Double, multiple: Double?): Levels {
             val byIndex = premium - DELTA * indexRisk

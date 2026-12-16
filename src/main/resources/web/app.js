@@ -604,3 +604,154 @@ async function boot() {
 boot();
 setInterval(refreshAll, 10_000);
 setInterval(() => loadCharts().then(refreshAll), 60_000);
+
+
+// ---------------------------------------------------------------- chat
+
+const chat = { loaded: false, busy: false };
+
+function chatBubble(m) {
+  const box = el("div", { class: "chat-msg " + m.role });
+  if (m.role === "assistant" && window.marked && window.DOMPurify) box.innerHTML = DOMPurify.sanitize(marked.parse(m.text));
+  else box.textContent = m.text;
+  const meta = [timeOf(m.at), m.costUsd != null ? "$" + m.costUsd.toFixed(3) : null].filter(Boolean).join(" · ");
+  if (meta) box.append(el("div", { class: "chat-meta", text: meta }));
+  return box;
+}
+
+function chatAppend(node) {
+  const log = $("chat-log");
+  log.append(node);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function chatLoad() {
+  try {
+    const msgs = await api("/ai/chat");
+    const log = $("chat-log");
+    log.replaceChildren(...msgs.map(chatBubble));
+    if (!msgs.length) log.append(el("div", { class: "chat-msg assistant", text: "Hi! Ask me about my trades, this week's P&L, why I took or skipped something, or the market." }));
+    log.scrollTop = log.scrollHeight;
+    $("chat-suggest").hidden = msgs.length > 0;
+    chat.loaded = true;
+  } catch (e) { chatAppend(el("div", { class: "chat-msg error", text: e.message })); }
+}
+
+function chatOpen(open) {
+  $("chat-panel").hidden = !open;
+  $("chat-toggle").hidden = open;
+  $("chat-toggle").setAttribute("aria-expanded", String(open));
+  if (open) { if (!chat.loaded) chatLoad(); $("chat-input").focus(); }
+}
+
+async function chatSend(text) {
+  text = text.trim();
+  if (!text || chat.busy) return;
+  chat.busy = true;
+  $("chat-send").disabled = true;
+  $("chat-suggest").hidden = true;
+  $("chat-input").value = "";
+  chatAppend(chatBubble({ role: "user", text, at: new Date().toISOString() }));
+  const thinking = el("div", { class: "chat-msg assistant muted", text: "Thinking…" });
+  chatAppend(thinking);
+  try {
+    const reply = await post("/ai/chat", { message: text });
+    thinking.replaceWith(chatBubble(reply));
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  } catch (e) {
+    thinking.replaceWith(el("div", { class: "chat-msg error", text: "Couldn't answer: " + e.message }));
+  } finally {
+    chat.busy = false;
+    $("chat-send").disabled = false;
+  }
+}
+
+$("chat-toggle").addEventListener("click", () => chatOpen(true));
+$("chat-close").addEventListener("click", () => chatOpen(false));
+$("chat-form").addEventListener("submit", (e) => { e.preventDefault(); chatSend($("chat-input").value); });
+$("chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); chatSend($("chat-input").value); }
+});
+$("chat-suggest").addEventListener("click", (e) => { if (e.target.matches("button")) chatSend(e.target.textContent); });
+$("chat-clear").addEventListener("click", async () => {
+  if (!confirm("Clear the whole conversation?")) return;
+  try { await api("/ai/chat", { method: "DELETE" }); chat.loaded = false; chatLoad(); } catch (e) { alert(e.message); }
+});
+
+
+// ---------------------------------------------------------------- Zerodha screener
+
+const pct = (n) => n == null ? "–" : (n > 0 ? "+" : "") + n.toFixed(2) + "%";
+const FLOW_LABEL = { LONG_BUILDUP: "long build-up", SHORT_BUILDUP: "short build-up", SHORT_COVERING: "short covering", LONG_UNWINDING: "long unwinding", NEUTRAL: "–" };
+
+function renderScreener(st) {
+  $("scr-mode").textContent = st.mode;
+  $("scr-mode").className = "tag" + (st.mode === "LIVE" ? " go" : "");
+  const feed = st.tickerConnected
+    ? `feed live · ${st.subscribed} instruments · last tick ${st.lastTickAgeSec ?? "–"}s ago`
+    : `feed offline${st.tickerError ? " (" + st.tickerError + ")" : ""} · log in to Kite to start`;
+  $("scr-feed").textContent = `${feed} · setups ${st.window}` + (st.lastScanAt ? ` · last check ${timeOf(st.lastScanAt)}: ${st.lastScanChecked.join(", ") || "none"}` : "");
+  $("scr-global").textContent = st.global ? "Global: " + st.global : "";
+
+  if (st.movers.length) {
+    $("scr-movers").replaceChildren(el("table", { class: "t" },
+      el("tr", {}, ...["Name", "Day", "vs NIFTY", "15m", "Volume", "Fut OI", "Flow", "Bias"].map((h, i) => el("th", { class: i >= 1 && i <= 5 ? "r" : "", text: h }))),
+      ...st.movers.map((m) => el("tr", {},
+        el("td", { text: m.symbol + (m.kind === "INDEX" ? " (index)" : "") }),
+        el("td", { class: "r " + cls(m.changePct), text: pct(m.changePct) }),
+        el("td", { class: "r " + cls(m.rsPct), text: pct(m.rsPct) }),
+        el("td", { class: "r " + cls(m.mom15Pct), text: pct(m.mom15Pct) }),
+        el("td", { class: "r", text: m.volRatio == null ? "–" : m.volRatio.toFixed(1) + "x" }),
+        el("td", { class: "r " + cls(m.futOiChangePct), text: pct(m.futOiChangePct) }),
+        el("td", { class: "muted", text: FLOW_LABEL[m.flow] || m.flow }),
+        el("td", {}, m.bias === "NONE" ? "–" : el("span", { class: "tag " + (m.bias === "LONG" ? "hit" : m.bias === "SHORT" ? "miss" : ""), text: m.bias })),
+      )),
+    ));
+  } else {
+    $("scr-movers").replaceChildren(el("div", { class: "empty", text: "No live data yet: the table fills once Kite is logged in and the market is open." }));
+  }
+
+  $("scr-record").textContent = st.record;
+  $("scr-ideas").replaceChildren(st.ideas.length
+    ? el("table", { class: "t" },
+        el("tr", {}, ...["Time", "Idea", "Setup", "Entry", "Stop", "Target", "Result"].map((h, i) => el("th", { class: i >= 3 && i <= 5 ? "r" : "", text: h }))),
+        ...st.ideas.map((i) => el("tr", { title: i.note },
+          el("td", { text: timeOf(i.at) }), el("td", { text: `${i.symbol} ${i.action}` }), el("td", { class: "muted", text: i.setup }),
+          el("td", { class: "r", text: inr(i.entry) }), el("td", { class: "r", text: inr(i.stop) }), el("td", { class: "r", text: inr(i.target) }),
+          el("td", {}, el("span", { class: "tag " + (i.status === "TARGET" ? "hit" : i.status === "STOP" ? "miss" : ""), text: i.status })),
+        )))
+    : el("div", { class: "empty", text: "No setups yet today." }));
+
+  if (st.backtest) renderBacktest(st.backtest);
+}
+
+function renderBacktest(b) {
+  const groupTable = (title, rows) => el("div", {},
+    el("h3", { class: "sub-head", text: title }),
+    el("table", { class: "t" },
+      el("tr", {}, ...["", "Trades", "Target", "Stop", "Expired", "Win %", "Avg R", "Total R"].map((h, i) => el("th", { class: i ? "r" : "", text: h }))),
+      ...rows.map((g) => el("tr", {},
+        el("td", { text: g.name }), el("td", { class: "r", text: g.trades }), el("td", { class: "r", text: g.targets }),
+        el("td", { class: "r", text: g.stops }), el("td", { class: "r", text: g.expired }), el("td", { class: "r", text: g.winRatePct.toFixed(0) }),
+        el("td", { class: "r " + cls(g.avgR), text: g.avgR.toFixed(2) }), el("td", { class: "r " + cls(g.totalR), text: g.totalR.toFixed(1) }),
+      ))));
+  $("scr-bt").replaceChildren(
+    el("h3", { class: "sub-head", text: `Backtest ${b.from} → ${b.to}: ${b.trades} trades on ${b.symbols} names, avg ${b.avgR.toFixed(2)}R, total ${b.totalR.toFixed(1)}R` }),
+    groupTable("By setup", b.bySetup),
+    groupTable("By entry hour", b.byHour),
+    groupTable("Best and worst names", [...b.bySymbol.slice(0, 5), ...b.bySymbol.slice(-5)].filter((g, i, a) => a.indexOf(g) === i)),
+    el("ul", { class: "log" }, ...b.notes.map((n) => el("li", { text: n }))),
+  );
+}
+
+let screenerBusy = false;
+async function refreshScreener() {
+  if (screenerBusy || !token) return;
+  screenerBusy = true;
+  try { renderScreener(await api("/screener")); } catch (e) { $("scr-feed").textContent = "Screener: " + e.message; } finally { screenerBusy = false; }
+}
+$("scr-backtest").addEventListener("click", (e) => withBusy(e.target, async () => {
+  renderBacktest(await post("/screener/backtest", { days: Number($("scr-days").value) }));
+}));
+refreshScreener();
+setInterval(refreshScreener, 15_000);

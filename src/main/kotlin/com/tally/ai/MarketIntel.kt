@@ -93,7 +93,7 @@ class MarketIntel(
             put("global", TallyJson.encodeToJsonElement(global.snapshot()))
             if (kiteAvailable) runCatching { put("india", indiaQuotes()) }
         }
-        val body = ClaudeApi.baseBody(api.model, BRIEF_SYSTEM, 12000, "medium").let {
+        val body = ClaudeApi.baseBody(api.analysisModel, BRIEF_SYSTEM, 12000, "medium").let {
             JsonObject(it + ("tools" to buildJsonArray {
                 addJsonObject {
                     put("type", "web_search_20260209")
@@ -174,11 +174,11 @@ class MarketIntel(
             ?: "No news brief is available yet."
 
         val body = buildJsonObject {
-            put("model", api.model)
+            put("model", api.analysisModel)
             put("max_tokens", 16000)
             put("system", IDEA_SYSTEM.replace("{MIN_RR}", cfg.minRewardRisk.toString()))
             putJsonObject("output_config") {
-                put("effort", "high")
+                put("effort", "medium")
                 putJsonObject("format") {
                     put("type", "json_schema")
                     put("schema", ideaSchema("index", AI_INDICES.keys.toList()))
@@ -247,14 +247,22 @@ class MarketIntel(
      */
     suspend fun generateStockIdeas(): IdeaRun = stockLock.withLock {
         val now = clock.now()
-        val optionable = cfg.stocks.filter { runCatching { instruments.options(it).isNotEmpty() }.getOrDefault(false) }
-        check(optionable.isNotEmpty()) { "None of the configured stocks have NFO options" }
+        // Whole F&O list (~200 names), configured names first; one quote call covers it (Kite allows 500 keys).
+        val fno = instruments.fnoStocks().toSet()
+        val optionable = (cfg.allStocks + fno).distinct().filter { it in fno }
+        check(optionable.isNotEmpty()) { "No F&O stocks with NFO options found" }
         val quotes = market.quote(optionable.map { "NSE:$it" })
-        val shortlist = optionable.mapNotNull { sym ->
+        // Large and mid caps are ranked separately: mid caps move more in % terms and would otherwise fill
+        // every slot, while on quiet days large caps would leave none for mid caps.
+        fun movers(universe: Collection<String>, n: Int) = optionable.filter { it in universe }.mapNotNull { sym ->
             val q = quotes["NSE:$sym"] ?: return@mapNotNull null
             if (q.ohlc.close <= 0) return@mapNotNull null
             sym to abs(q.lastPrice - q.ohlc.close) / q.ohlc.close
-        }.sortedByDescending { it.second }.take(cfg.stockShortlist).map { it.first }
+        }.sortedByDescending { it.second }.take(n).map { it.first }
+        val midSet = optionable.toSet() - cfg.stocks.toSet() // everything outside the large-cap anchors
+        val midShort = movers(midSet, cfg.midcapShortlist)
+        val shortlist = movers(cfg.stocks, cfg.stockShortlist) + midShort
+        check(shortlist.isNotEmpty()) { "No stock quotes available" }
 
         val snapshots = shortlist.associateWith { indexSnapshot("NSE:$it", now) }
         val context = buildJsonObject {
@@ -267,11 +275,11 @@ class MarketIntel(
         val brief = latestBrief?.let { "Latest news brief (${it.at}):\n<brief>\n${it.markdown.take(6000)}\n</brief>" }
             ?: "No news brief is available yet."
         val body = buildJsonObject {
-            put("model", api.model)
+            put("model", api.analysisModel)
             put("max_tokens", 20000)
             put("system", STOCK_IDEA_SYSTEM.replace("{MIN_RR}", cfg.minRewardRisk.toString()))
             putJsonObject("output_config") {
-                put("effort", "high")
+                put("effort", "medium")
                 putJsonObject("format") {
                     put("type", "json_schema")
                     put("schema", ideaSchema("symbol", shortlist))
@@ -285,6 +293,8 @@ class MarketIntel(
             <market_data>
             $context
             </market_data>
+
+            Mid caps in this scan: ${midShort.joinToString().ifBlank { "none" }}. ${MIDCAP_NOTE}
 
             Give one entry per stock (${shortlist.joinToString()}). ${callRule()}
         """.trimIndent()
@@ -319,7 +329,7 @@ class MarketIntel(
     }
 
     /** Deterministic checks on top of Claude's confidence. Only qualified ideas can be auto-traded. */
-    private fun validate(idea: TradeIdea, now: ZonedDateTime): TradeIdea {
+    fun validate(idea: TradeIdea, now: ZonedDateTime): TradeIdea {
         if (idea.action == "NO_TRADE") return idea.copy(status = "NO_TRADE", note = "No trade")
         val long = idea.action == "LONG"
         val confidenceProblem = "confidence ${idea.confidence} < ${cfg.minConfidence}"
@@ -418,6 +428,8 @@ class MarketIntel(
     private fun JsonObject.num(k: String) = this[k]!!.jsonPrimitive.double
 
     companion object {
+        private const val MIDCAP_NOTE = "Mid caps have thinner option books and gap harder: only call them when the move is clean " +
+            "and the stop is structural, and expect the order step to skip any whose ATM option is too illiquid."
         private val BRIEF_SYSTEM = """
             You are a markets strategist briefing one retail trader in India who trades NIFTY and BANKNIFTY intraday.
             Use web search to find what happened overnight and this morning, then explain plainly how it is likely to

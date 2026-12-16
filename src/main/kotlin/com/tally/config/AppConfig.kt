@@ -30,7 +30,7 @@ data class KiteConfig(
     val configured get() = apiKey.isNotBlank() && apiSecret.isNotBlank()
 }
 
-data class AnthropicConfig(val apiKey: String, val model: String) {
+data class AnthropicConfig(val apiKey: String, val model: String, val analysisModel: String) {
     val configured get() = apiKey.isNotBlank()
 }
 
@@ -62,12 +62,19 @@ data class AiConfig(
     val stockIdeaMinutes: Long,
     /** How many of the day's biggest movers from [stocks] are sent to Claude per scan. */
     val stockShortlist: Int,
+    /** Mid-cap F&O stocks, screened separately so large caps don't crowd them out (or the other way round). */
+    val midcaps: List<String> = emptyList(),
+    /** How many of the day's biggest mid-cap movers join each stock scan, on top of [stockShortlist]. */
+    val midcapShortlist: Int = 0,
     /**
      * PAPER learning mode: analysts call every setup with clear levels instead of only strong ones, and the AI
      * trader decides from its playbook and history without seeing the analysts' confidence. Always off in LIVE.
      */
     val learningMode: Boolean = false,
-)
+) {
+    /** Every stock the bot may trade options on: large caps plus mid caps. */
+    val allStocks: List<String> get() = (stocks + midcaps).distinct()
+}
 
 data class PaperConfig(
     val startingCash: Double,
@@ -95,6 +102,20 @@ data class StrategyInstanceConfig(
     val enabled: Boolean,
 )
 
+/** Zerodha-data screener: OFF, SHADOW (record and score its ideas, never trade them) or LIVE (its ideas replace the AI scans). */
+enum class ScreenerMode { OFF, SHADOW, LIVE }
+
+data class ScreenerConfig(
+    val mode: ScreenerMode = ScreenerMode.OFF,
+    /** Setups only on 5m bars closing in this window (IST). */
+    val start: LocalTime = LocalTime.of(10, 0),
+    val end: LocalTime = LocalTime.of(14, 0),
+    /** How many of the strongest movers get a chart check at each 5-minute bar close. */
+    val candidates: Int = 8,
+    /** Minutes before the same underlying can produce another idea. */
+    val cooldownMinutes: Long = 30,
+)
+
 data class AppConfig(
     val mode: TradingMode,
     val apiToken: String,
@@ -108,6 +129,7 @@ data class AppConfig(
     val risk: RiskConfig,
     val paper: PaperConfig,
     val ai: AiConfig,
+    val screener: ScreenerConfig = ScreenerConfig(),
     val pollSeconds: Long,
     val strategies: List<StrategyInstanceConfig>,
 ) {
@@ -146,7 +168,7 @@ data class AppConfig(
                 kite = t.config("kite").let {
                     KiteConfig(it.str("apiKey"), it.str("apiSecret"), it.str("baseUrl"), it.str("loginUrl"), it.str("userId").uppercase())
                 },
-                anthropic = t.config("anthropic").let { AnthropicConfig(it.str("apiKey"), it.str("model")) },
+                anthropic = t.config("anthropic").let { AnthropicConfig(it.str("apiKey"), it.str("model"), it.str("analysisModel", "claude-sonnet-5-5")) },
                 risk = if (mode == TradingMode.LIVE) liveRisk else liveRisk.copy(
                     maxOrderValue = paperCfg.maxOrderValue ?: liveRisk.maxOrderValue,
                     maxDailyLoss = paperCfg.maxDailyLoss ?: liveRisk.maxDailyLoss,
@@ -170,9 +192,20 @@ data class AppConfig(
                         stocks = a.propertyOrNull("stocks")?.getList()?.map { it.trim().uppercase() }.orEmpty(),
                         stockIdeaMinutes = a.str("stockIdeaMinutes", "30").toLong(),
                         stockShortlist = a.str("stockShortlist", "6").toInt(),
+                        midcaps = a.propertyOrNull("midcaps")?.getList()?.map { it.trim().uppercase() }.orEmpty(),
+                        midcapShortlist = a.str("midcapShortlist", "0").toInt(),
                         learningMode = mode == TradingMode.PAPER && a.str("learningMode", "false").toBoolean(),
                     )
                 },
+                screener = runCatching { t.config("screener") }.getOrNull()?.let { c ->
+                    ScreenerConfig(
+                        mode = ScreenerMode.valueOf(c.str("mode", "OFF").trim().uppercase()),
+                        start = LocalTime.parse(c.str("start", "10:00")),
+                        end = LocalTime.parse(c.str("end", "14:00")),
+                        candidates = c.str("candidates", "8").toInt(),
+                        cooldownMinutes = c.str("cooldownMinutes", "30").toLong(),
+                    )
+                } ?: ScreenerConfig(),
                 pollSeconds = strategies.str("pollSeconds", "30").toLong(),
                 strategies = strategies.configList("instances").map { s ->
                     StrategyInstanceConfig(

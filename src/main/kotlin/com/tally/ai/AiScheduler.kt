@@ -27,6 +27,8 @@ class AiScheduler(
     private val journal: TradeJournal,
     private val clock: MarketClock,
     private val kiteReady: () -> Boolean,
+    /** False when the Zerodha screener (LIVE) replaces the scheduled Claude idea scans. */
+    private val aiScansEnabled: () -> Boolean = { true },
     private val alerts: Alerts? = null,
     private val loginUrl: String = "the dashboard",
 ) {
@@ -65,8 +67,10 @@ class AiScheduler(
                 guard("idea scoring") { if (kiteReady()) tracker.evaluate() }
                 if (cfg.scheduler && api.configured) {
                     guard("brief") { if (briefDue()) intel.refreshBrief(kiteReady()) }
-                    guard("ideas") { if (ideasDue() && tradeable()) runIdeas() }
-                    guard("stock ideas") { if (stockIdeasDue() && tradeable()) runStockIdeas() }
+                    if (aiScansEnabled()) {
+                        guard("ideas") { if (ideasDue() && tradeable()) runIdeas() }
+                        guard("stock ideas") { if (stockIdeasDue() && tradeable()) runStockIdeas() }
+                    }
                     guard("day review") { if (dayReviewDue()) journal.reviewDay(clock.now().toLocalDate().toString(), "") }
                 }
                 delay(60_000)
@@ -101,7 +105,7 @@ class AiScheduler(
     private suspend fun tradeable(): Boolean = trader.canOpenNew()
 
     private fun stockIdeasDue(): Boolean {
-        if (cfg.stocks.isEmpty()) return false
+        if (cfg.allStocks.isEmpty()) return false
         val now = clock.now()
         val t = now.toLocalTime()
         if (!kiteReady() || !clock.isOpen(now) || t.isBefore(LocalTime.of(9, 30)) || t.isAfter(LocalTime.of(14, 30))) return false

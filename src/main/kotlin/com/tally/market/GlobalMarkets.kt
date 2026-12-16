@@ -42,6 +42,28 @@ class GlobalMarkets(private val http: HttpClient) {
         quotes
     }
 
+    /**
+     * One line on the overnight / global backdrop for the Indian session: average move of the US cash indices
+     * (last session), US futures (now) and Asia (today), plus VIX, crude and the dollar. Free (Yahoo), cached.
+     */
+    suspend fun bias(maxAgeMs: Long = 5 * 60_000): String {
+        val q = snapshot(maxAgeMs).associateBy { it.symbol }
+        fun avg(vararg syms: String) = syms.mapNotNull { q[it]?.changePct }.takeIf { it.isNotEmpty() }?.average()
+        val us = avg("^GSPC", "^IXIC")
+        val fut = avg("ES=F", "NQ=F")
+        val asia = avg("^N225", "^HSI", "^KS11", "000001.SS")
+        fun f(x: Double?) = x?.let { "%+.2f%%".format(it) } ?: "n/a"
+        val score = listOfNotNull(us, fut, asia).takeIf { it.isNotEmpty() }?.average()
+        val tone = when {
+            score == null -> "UNKNOWN"
+            score > 0.4 -> "RISK_ON"
+            score < -0.4 -> "RISK_OFF"
+            else -> "MIXED"
+        }
+        return "$tone: US last session ${f(us)}, US futures ${f(fut)}, Asia ${f(asia)}, semis ${f(q["^SOX"]?.changePct)}, " +
+            "VIX ${f(q["^VIX"]?.changePct)}, Brent ${f(q["BZ=F"]?.changePct)}, USD/INR ${f(q["INR=X"]?.changePct)}"
+    }
+
     private suspend fun fetch(s: Sym): GlobalQuote = runCatching {
         val resp = http.get("https://query1.finance.yahoo.com/v8/finance/chart/${s.symbol.encodeURLPathPart()}") {
             parameter("range", "1d")
@@ -66,6 +88,10 @@ class GlobalMarkets(private val http: HttpClient) {
 
     companion object {
         private val SYMBOLS = listOf(
+            // Cash indices: when the US is closed, change vs previous close = the last session's move.
+            Sym("^GSPC", "S&P 500", "US"),
+            Sym("^IXIC", "Nasdaq", "US"),
+            Sym("^SOX", "Philly semis", "US"),
             Sym("ES=F", "S&P 500 fut", "US"),
             Sym("NQ=F", "Nasdaq fut", "US"),
             Sym("YM=F", "Dow fut", "US"),
@@ -73,7 +99,10 @@ class GlobalMarkets(private val http: HttpClient) {
             Sym("^N225", "Nikkei 225", "Asia"),
             Sym("^HSI", "Hang Seng", "Asia"),
             Sym("^KS11", "KOSPI", "Asia"),
+            Sym("000001.SS", "Shanghai", "Asia"),
             Sym("^STOXX50E", "Euro Stoxx 50", "Europe"),
+            Sym("^GDAXI", "DAX", "Europe"),
+            Sym("^FTSE", "FTSE 100", "Europe"),
             Sym("BZ=F", "Brent crude", "Commodities"),
             Sym("GC=F", "Gold", "Commodities"),
             Sym("INR=X", "USD/INR", "FX & rates"),

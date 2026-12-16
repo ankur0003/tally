@@ -77,7 +77,8 @@ class IdeaTracker(private val market: MarketDataService, private val clock: Mark
 
     suspend fun stats(): List<BucketStats> = mutex.withLock {
         // Paper test ideas are not Claude's and must not count toward its track record.
-        val directional = ideas.filter { (it.action == "LONG" || it.action == "SHORT") && !it.id.startsWith("test-") }
+        // Screener ideas ("scr-") have their own record on the screener card.
+        val directional = ideas.filter { (it.action == "LONG" || it.action == "SHORT") && !it.id.startsWith("test-") && !it.id.startsWith("scr-") }
         listOf("90+" to (90..100), "80-89" to (80..89), "60-79" to (60..79), "<60" to (0..59)).map { (name, range) ->
             val b = directional.filter { it.confidence in range }
             val resolved = b.filter { it.status in setOf("TARGET", "STOP", "EXPIRED") }

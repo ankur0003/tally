@@ -71,9 +71,18 @@ class Services(val config: AppConfig) {
     }
     val aiDesk = AiTraderDesk(claude, config.ai, intel, ideas, aiTrader, tradeSettings, global, journal, clock, config.mode == TradingMode.LIVE, config.dataDir)
         .also { intel.goalDay = it::goalDay }
+    val chat = ChatBot(
+        claude, intel, ideas, aiTrader, aiDesk, journal, global, config.mode.name,
+        kiteLoggedIn = { kite.isLoggedIn }, budgetUsd = config.ai.dailyBudgetUsd, dataDir = config.dataDir,
+    )
+    val ticker = com.tally.market.KiteTicker { kite.tickerUrl() }
+    val screener = com.tally.screener.Screener(
+        config.screener, config.ai.allStocks, kite, instruments, ticker, intel, ideas, aiTrader, aiDesk, global, clock,
+    )
     val alerts = Alerts(config.alertUrl, http)
     val aiScheduler = AiScheduler(
         config.ai, claude, intel, ideas, aiTrader, aiDesk, journal, clock, kiteReady = { kite.isLoggedIn },
+        aiScansEnabled = { !screener.replacesAiScans },
         alerts = alerts, loginUrl = if (config.publicHost.isNotBlank()) "https://${config.publicHost}/auth/login" else "the dashboard",
     )
 }
@@ -96,9 +105,11 @@ fun Application.module() {
 
     services.runner.start()
     services.aiScheduler.start()
+    services.screener.start()
     monitor.subscribe(ApplicationStopping) {
         services.runner.shutdown()
         services.aiScheduler.shutdown()
+        services.screener.shutdown()
         services.http.close()
     }
 }
